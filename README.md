@@ -80,8 +80,8 @@ OAuth トークンの `claudeAiOauth.expiresAt` がホスト側より新しい�
 |---|---|
 | `agentsb run` | サンドボックスに入る。停止中なら再開 |
 | `agentsb ls` | 停止中を含むサンドボックスの一覧 |
-| `agentsb stop [name]` | 状態を保持して停止 |
-| `agentsb rm [name]` | サンドボックスを削除。ホストに保存した認証情報は保持 |
+| `agentsb stop [name...]` | 状態を保持して停止。`-a` / `--all` で全サンドボックスが対象 |
+| `agentsb rm [name...]` | サンドボックスを削除。ホストに保存した認証情報は保持。`-a` / `--all` で全サンドボックスが対象 |
 | `agentsb open [port]` | ポートを公開し、ブラウザで `http://localhost:<port>/` を開く。既定は 8000 |
 | `agentsb build` | テンプレートを強制リビルドしてロード。古いテンプレートは削除 |
 | `agentsb secret clear` | sbx の登録済みシークレットと同期ハッシュを削除。次回 `run` で再登録 |
@@ -209,7 +209,7 @@ domains = ["api2.cursor.sh"]
 | コンテナ内の値 | `proxy-managed` / `sbx-cs-…` などの代替値。正常な状態 |
 | 内容が前回と同じ | 登録をスキップ |
 | 内容が変わった | 既存の sbx シークレットをすべて削除して再登録 |
-| `domains` | [組み込みサービス](https://docs.docker.com/ai/sandboxes/security/credentials/#built-in-services)は不要（`secret set`）。それ以外は必須（`set-custom`） |
+| `domains` | [組み込みサービス](https://docs.docker.com/ai/sandboxes/security/credentials/#built-in-services)は不要（`secret set`）。それ以外は `set-custom` で登録し、省略すると全ホスト（`**`）が注入対象。指定したドメインはネットワークも allow する（省略時は allow を追加しない） |
 
 **追加・変更・削除を反映するには、`agentsb rm` → `agentsb run` が必要です。**
 sbx はサンドボックス作成時に global シークレットを取り込むためです。プロジェクトの `.env` は変更しません。

@@ -74,9 +74,13 @@ func Sync() ([]Secret, error) {
 	return secrets, nil
 }
 
+// anyHost は domains 省略時に set-custom へ渡す全ホスト指定。
+const anyHost = "**"
+
 // Hosts はカスタムシークレットの対象ドメイン（重複除去済み）を返す。
 // プロキシは対象ホストへの通信が allow されていないと置換できないため、
 // サンドボックス作成後に sandbox.AllowNetwork へ渡す。
+// domains 省略（全ホスト）のシークレットは、全通信を allow しないよう含めない。
 func Hosts(secrets []Secret) []string {
 	var hosts []string
 	seen := map[string]struct{}{}
@@ -101,7 +105,12 @@ func setBuiltin(service, value string) error {
 
 func setCustom(s Secret) error {
 	args := []string{"secret", "set-custom", "--env", s.Name, "--placeholder", placeholderFor(s.Name)}
-	for _, h := range s.Domains {
+	hosts := s.Domains
+	if len(hosts) == 0 {
+		// domains 省略時は全ホストを対象にする（`**` は任意個のラベルに一致）。
+		hosts = []string{anyHost}
+	}
+	for _, h := range hosts {
 		args = append(args, "--host", h)
 	}
 	return runSbxInput(args, s.Value)

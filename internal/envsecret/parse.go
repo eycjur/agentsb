@@ -43,7 +43,7 @@ type file struct {
 type Secret struct {
 	Name    string   `toml:"name"`
 	Value   string   `toml:"value"`
-	Domains []string `toml:"domains"` // カスタム必須。組み込みは不要
+	Domains []string `toml:"domains"` // カスタムで省略すると全ホストが対象。組み込みは不要
 }
 
 // Path は ~/.config/agentsb/secrets.toml を返す。
@@ -130,10 +130,6 @@ func parseSecrets(data []byte, label string) ([]Secret, error) {
 		}
 		if s.Value == "" {
 			return nil, fmt.Errorf("%s: secret[%d] (%s): value is required", label, i, s.Name)
-		}
-		_, builtin := builtinByEnv[s.Name]
-		if !builtin && len(s.Domains) == 0 {
-			return nil, fmt.Errorf("%s: secret[%d] (%s): domains is required", label, i, s.Name)
 		}
 		for j, d := range s.Domains {
 			d = strings.TrimSpace(d)

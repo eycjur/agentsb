@@ -34,7 +34,8 @@ esac
 	if err := os.MkdirAll(cfg, 0700); err != nil {
 		t.Fatal(err)
 	}
-	data := "[[secret]]\nname = 'DEEPL_API_KEY'\nvalue = 'fixture-value'\ndomains = ['api.deepl.com']\n"
+	data := "[[secret]]\nname = 'DEEPL_API_KEY'\nvalue = 'fixture-value'\ndomains = ['api.deepl.com']\n" +
+		"[[secret]]\nname = 'CURSOR_API_KEY'\nvalue = 'fixture-value'\n"
 	if err := os.WriteFile(filepath.Join(cfg, "secrets.toml"), []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +63,8 @@ esac
 	for _, want := range []string{
 		"secret rm -f github",
 		"secret set-custom --env DEEPL_API_KEY --placeholder sbx-cs-DEEPLAPIKEY --host api.deepl.com",
+		// domains 省略時は全ホストが対象
+		"secret set-custom --env CURSOR_API_KEY --placeholder sbx-cs-CURSORAPIKEY --host **",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)

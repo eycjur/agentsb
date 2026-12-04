@@ -29,6 +29,8 @@ func main() {
 func execute() int {
 	rootCmd.PersistentFlags().BoolVarP(&verboseFlag, "verbose", "v", false, "mirror diagnostic logs to stderr")
 	pruneCmd.Flags().BoolVarP(&pruneYes, "yes", "y", false, "skip confirmation prompt")
+	stopCmd.Flags().BoolVarP(&stopAll, "all", "a", false, "stop all agentsb sandboxes")
+	rmCmd.Flags().BoolVarP(&rmAll, "all", "a", false, "remove all agentsb sandboxes")
 	secretCmd.AddCommand(secretClearCmd)
 	rootCmd.AddCommand(runCmd, buildCmd, lsCmd, stopCmd, rmCmd, pruneCmd, openCmd, secretCmd)
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
@@ -102,29 +104,17 @@ var lsCmd = &cobra.Command{
 		if err := sandbox.CheckCLI(); err != nil {
 			return err
 		}
-		out, err := sandbox.ListOutput()
+		infos, err := sandbox.List()
 		if err != nil {
 			return err
 		}
-		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-		table := [][]string{{"NAME", "SBX NAME", "STATUS", "PORTS", "WORKSPACE"}}
-		for i, line := range lines {
-			if i == 0 {
+		table := [][]string{{"NAME", "SBX NAME", "STATUS", "WORKSPACE"}}
+		for _, info := range infos {
+			if !strings.HasPrefix(info.Name, sandbox.NamePrefix) {
 				continue
 			}
-			fields := strings.Fields(line)
-			// sbx ls: NAME AGENT STATUS [PORTS] WORKSPACE — AGENT は除く
-			if len(fields) < 4 || !strings.HasPrefix(fields[0], sandbox.NamePrefix) {
-				continue
-			}
-			full := fields[0]
-			short := strings.TrimPrefix(full, sandbox.NamePrefix)
-			status, ports, ws := fields[2], "", fields[3]
-			if len(fields) >= 5 {
-				ports = fields[3]
-				ws = strings.Join(fields[4:], " ")
-			}
-			table = append(table, []string{short, full, status, ports, ws})
+			short := strings.TrimPrefix(info.Name, sandbox.NamePrefix)
+			table = append(table, []string{short, info.Name, info.Status, strings.Join(info.Workspaces, ", ")})
 		}
 		if len(table) == 1 {
 			fmt.Println("no agentsb sandboxes")
@@ -155,7 +145,14 @@ func printTable(table [][]string) {
 
 // targetNames は引数で指定された名前群を返し、省略時はカレントディレクトリの
 // サンドボックス名を1件返す。各名前の `agentsb-` プレフィックスは省略できる。
-func targetNames(args []string) ([]string, error) {
+// all が真なら agentsb 管理の全サンドボックス名を返す（名前との併用は不可）。
+func targetNames(args []string, all bool) ([]string, error) {
+	if all {
+		if len(args) > 0 {
+			return nil, fmt.Errorf("--all cannot be combined with sandbox names")
+		}
+		return sandbox.AgentsbNames()
+	}
 	if len(args) == 0 {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -196,7 +193,7 @@ func completeSandboxNames(_ *cobra.Command, args []string, _ string) ([]string, 
 
 // targetName は targetNames の単一名版。
 func targetName(args []string) (string, error) {
-	names, err := targetNames(args)
+	names, err := targetNames(args, false)
 	if err != nil {
 		return "", err
 	}
@@ -215,9 +212,13 @@ var stopCmd = &cobra.Command{
 		if err := sandbox.CheckCLI(); err != nil {
 			return err
 		}
-		names, err := targetNames(args)
+		names, err := targetNames(args, stopAll)
 		if err != nil {
 			return err
+		}
+		if len(names) == 0 {
+			fmt.Println("no agentsb sandboxes")
+			return nil
 		}
 		var errs []string
 		for _, name := range names {
@@ -233,6 +234,9 @@ var stopCmd = &cobra.Command{
 		return nil
 	},
 }
+
+// stopAll / rmAll は stop / rm の -a/--all。agentsb 管理の全サンドボックスを対象にする。
+var stopAll, rmAll bool
 
 // pruneYes は prune の -y/--yes。確認プロンプトをスキップする。
 var pruneYes bool
@@ -379,9 +383,13 @@ var rmCmd = &cobra.Command{
 		if err := sandbox.CheckCLI(); err != nil {
 			return err
 		}
-		names, err := targetNames(args)
+		names, err := targetNames(args, rmAll)
 		if err != nil {
 			return err
+		}
+		if len(names) == 0 {
+			fmt.Println("no agentsb sandboxes")
+			return nil
 		}
 		var errs []string
 		for _, name := range names {

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -221,13 +222,28 @@ func Has(name string) (bool, error) {
 	return false, nil
 }
 
-// ListOutput は `sbx ls` の出力をそのまま返す。
-func ListOutput() (string, error) {
-	out, err := runCLI(cliTimeout, "ls")
+// Info は `sbx ls --json` の1件分のうち agentsb が使う項目。
+type Info struct {
+	Name       string   `json:"name"`
+	Status     string   `json:"status"`
+	Workspaces []string `json:"workspaces"`
+}
+
+// List は停止中を含む全サンドボックスを `sbx ls --json` から返す。
+func List() ([]Info, error) {
+	out, err := runCLI(cliTimeout, "ls", "--json")
 	if err != nil {
-		return "", fmt.Errorf("sbx ls: %w", err)
+		return nil, fmt.Errorf("sbx ls: %w", err)
 	}
-	return string(out), nil
+	return parseList(out)
+}
+
+func parseList(data []byte) ([]Info, error) {
+	var infos []Info
+	if err := json.Unmarshal(data, &infos); err != nil {
+		return nil, fmt.Errorf("parse sbx ls --json: %w", err)
+	}
+	return infos, nil
 }
 
 // Stop は指定した名前のサンドボックスを停止する。
