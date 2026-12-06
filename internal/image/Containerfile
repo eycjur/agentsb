@@ -5,6 +5,7 @@ ARG YAZI_VERSION=26.5.6
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV IS_SANDBOX=1
+ENV TZ=Asia/Tokyo
 
 USER root
 
@@ -18,7 +19,9 @@ RUN sed -i \
       /etc/apt/sources.list.d/ubuntu.sources && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
-      fzf gh python-is-python3 vim zsh && \
+      cron fzf gh python-is-python3 tzdata vim zsh && \
+    ln -snf /usr/share/zoneinfo/${TZ} /etc/localtime && \
+    echo "${TZ}" > /etc/timezone && \
     curl https://mise.run | sh && \
     UV_TOOL_DIR=/usr/local/share/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin \
       uv tool install yazi-bin==${YAZI_VERSION} && \
@@ -33,5 +36,5 @@ RUN curl -fsSL https://cursor.com/install | bash && \
     curl -fsSL https://claude.ai/install.sh | bash && \
     curl -fsSL https://chatgpt.com/codex/install.sh | sh && \
     curl -fsSL https://herdr.dev/install.sh | sh && \
-    npm install -g --ignore-scripts=false @google/gemini-cli hunkdiff && \
+    npm install -g --ignore-scripts=false @google/gemini-cli hunkdiff pyright && \
     mkdir -p /home/agent/.claude /home/agent/.codex
