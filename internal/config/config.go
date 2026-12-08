@@ -15,7 +15,7 @@ type Config struct {
 	SSH      SSHConfig      `toml:"ssh"`
 }
 
-// DotfilesConfig はサンドボックス作成時に適用する dotfiles の設定。
+// DotfilesConfig はテンプレートへ焼き込む dotfiles の設定。
 type DotfilesConfig struct {
 	Repository     string `toml:"repository"`
 	TargetPath     string `toml:"target_path"`

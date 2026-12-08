@@ -20,8 +20,8 @@ import (
 const imageBase = "agentsb-base"
 
 // containerfile はバイナリに埋め込まれたサンドボックスのイメージ定義。
-// これが唯一の正で、ユーザーが編集する想定はない。変更はリポジトリの
-// internal/image/Containerfile を編集して agentsb を入れ直す。
+// ベース定義の変更は internal/image/Containerfile を編集して agentsb を入れ直す。
+// dotfiles の設定値は config.toml から build-arg で渡す。
 //
 //go:embed Containerfile
 var containerfile string
@@ -43,13 +43,15 @@ func CheckDocker() error {
 	return nil
 }
 
-// EnsureBuilt は埋め込み Containerfile に対応するテンプレートタグを返し、
-// sbx にロード済みでなければビルドしてロードする。force=true なら無条件で
-// リビルドする（ハッシュでは検知できない上流ベースイメージの更新を取り込む）。
-func EnsureBuilt(force bool) (string, error) {
+// EnsureBuilt は設定と最新の dotfiles に対応するテンプレートを用意する。
+// refresh=true はロード済みでもビルドし、ベースイメージの更新も確認する。
+func EnsureBuilt(refresh bool) (string, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
+	}
 	tag := Tag()
-
-	if !force && sandbox.TemplateExists(tag) {
+	if !refresh && cfg.Dotfiles.Repository == "" && sandbox.TemplateExists(tag) {
 		runlog.Info("template %s already loaded", tag)
 		return tag, nil
 	}
@@ -60,43 +62,72 @@ func EnsureBuilt(force bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	runlog.Info("building template %s force=%v containerfile=%s", tag, force, cf)
-	fmt.Fprintf(os.Stderr, "agentsb: building %s (this may take a few minutes)…\n", tag)
-	if err := buildImage(cf, filepath.Dir(cf), tag, force); err != nil {
+	defer os.RemoveAll(filepath.Dir(cf))
+	runlog.Info("building template refresh=%v containerfile=%s", refresh, cf)
+	fmt.Fprintln(os.Stderr, "agentsb: building template (this may take a few minutes)…")
+	imageID, err := buildImage(cf, filepath.Dir(cf), refresh, cfg.Dotfiles)
+	if err != nil {
 		return "", fmt.Errorf("image build failed: %w", err)
+	}
+	if cfg.Dotfiles.Repository != "" {
+		tag, err = builtTemplateTag(imageID)
+		if err != nil {
+			return "", err
+		}
+	}
+	if out, err := exec.Command("docker", "image", "tag", imageID, tag).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("tag image: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if !refresh && sandbox.TemplateExists(tag) {
+		runlog.Info("template %s already loaded", tag)
+		return tag, nil
 	}
 
 	tarPath := filepath.Join(filepath.Dir(cf), "template.tar")
 	if err := saveImage(tag, tarPath); err != nil {
 		return "", fmt.Errorf("image save failed: %w", err)
 	}
-	defer os.Remove(tarPath)
 
 	fmt.Fprintf(os.Stderr, "agentsb: loading %s into the sandbox runtime…\n", tag)
 	if err := sandbox.LoadTemplate(tarPath); err != nil {
 		return "", err
 	}
-	if force {
+	if refresh {
 		pruneSuperseded(tag)
 	}
 	return tag, nil
 }
 
-// writeBuildContext は埋め込み Containerfile を ~/.agentsb/build/Containerfile
-// へ書き出し、そのパスを返す。専用ディレクトリを使うのは、home/
-// （認証情報）を決してビルドコンテキストに入れないため。
+// builtTemplateTag はレイヤーと実行設定からタグを決める。
+// 内容が同じでも証明メタデータで変わるイメージ ID は再利用判定に使わない。
+func builtTemplateTag(imageID string) (string, error) {
+	out, err := exec.Command("docker", "image", "inspect", "--format", "{{json .RootFS}} {{json .Config}}", imageID).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("inspect built image: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	sum := sha256.Sum256(out)
+	return fmt.Sprintf("%s:%x", imageBase, sum[:6]), nil
+}
+
+// writeBuildContext は埋め込み Containerfile を専用の一時ディレクトリへ置く。
+// リポジトリ本体は ADD が取得する。ディレクトリ削除は呼び出し元が担当する。
 func writeBuildContext() (string, error) {
 	root, err := config.Root()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(root, "build")
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	buildDir := filepath.Join(root, "build")
+	if err := os.MkdirAll(buildDir, 0755); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(buildDir, "template-*")
+	if err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, "Containerfile")
 	if err := os.WriteFile(path, []byte(containerfile), 0644); err != nil {
-		return "", fmt.Errorf("cannot write %s: %w", path, err)
+		os.RemoveAll(dir)
+		return "", err
 	}
 	return path, nil
 }
@@ -104,23 +135,49 @@ func writeBuildContext() (string, error) {
 // buildImage は Containerfile からホストの Docker でイメージをビルドする。
 // ビルドログは stderr へ流す。プラットフォームは指定せずホストネイティブで
 // ビルドする（sbx の microVM はホストと同じアーキテクチャ）。
-// noCache が true（agentsb build）のときはレイヤーキャッシュを使わない。
-func buildImage(containerfile, contextDir, tag string, noCache bool) error {
+// キャッシュの判定は BuildKit に任せる。pull=true はベースイメージの更新も確認する。
+func buildImage(containerfile, contextDir string, pull bool, dotfiles config.DotfilesConfig) (string, error) {
 	args := []string{"build"}
-	if noCache {
-		args = append(args, "--no-cache")
+	if pull {
+		args = append(args, "--pull")
 	}
-	args = append(args, "-f", containerfile, "-t", tag, contextDir)
+	if dotfiles.Repository != "" {
+		target := dotfiles.TargetPath
+		switch {
+		case target == "":
+			target = sandbox.HomeDir + "/dotfiles"
+		case target == "~":
+			target = sandbox.HomeDir
+		case strings.HasPrefix(target, "~/"):
+			target = sandbox.HomeDir + strings.TrimPrefix(target, "~")
+		}
+		args = append(args,
+			"--build-arg", "DOTFILES_STAGE=with-dotfiles",
+			"--build-arg", "DOTFILES_REPOSITORY="+dotfiles.Repository,
+			"--build-arg", "DOTFILES_TARGET_PATH="+target,
+			"--build-arg", "DOTFILES_INSTALL_COMMAND="+dotfiles.InstallCommand,
+		)
+		if strings.HasPrefix(dotfiles.Repository, "git@") || strings.HasPrefix(dotfiles.Repository, "ssh://") {
+			args = append(args, "--ssh", "default")
+		}
+	}
+	iidPath := filepath.Join(contextDir, "image.id")
+	args = append(args, "-f", containerfile, "--iidfile", iidPath, contextDir)
 	runlog.Info("docker %s", strings.Join(args, " "))
 	cmd := exec.Command("docker", args...)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		runlog.Warn("docker build failed: %v", err)
-		return err
+		return "", err
 	}
-	runlog.Info("built image %s", tag)
-	return nil
+	data, err := os.ReadFile(iidPath)
+	if err != nil {
+		return "", fmt.Errorf("read built image ID: %w", err)
+	}
+	imageID := strings.TrimSpace(string(data))
+	runlog.Info("built image %s", imageID)
+	return imageID, nil
 }
 
 // saveImage はビルド済みイメージを tar へ書き出す（`sbx template load` 用）。

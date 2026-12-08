@@ -8,7 +8,6 @@ import (
 	"syscall"
 
 	"agentsb/internal/config"
-	"agentsb/internal/dotfiles"
 	"agentsb/internal/envsecret"
 	"agentsb/internal/herdr"
 	"agentsb/internal/home"
@@ -123,23 +122,9 @@ func runRun(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("secrets: policy allow: %w", err)
 	}
 
-	// セッションはログインシェル固定。エージェントはシェル内から手動で起動する。
-	// [dotfiles] が設定されていれば、clone とインストールを済ませてから
-	// シェルへ exec する起動スクリプトで包む（詳細は internal/dotfiles）。
-	// セットアップが走るのは dotfiles がまだ無いときだけで、stop からの復帰でも
-	// 稼働中のサンドボックスへの再入室でも何もしない。
+	// dotfiles はテンプレートへインストール済み。セッションはログインシェル固定。
 	command := []string{"zsh", "-l"}
-	if cfg.Dotfiles.Repository != "" {
-		command = dotfiles.Command(
-			cfg.Dotfiles.Repository,
-			cfg.Dotfiles.TargetPath,
-			cfg.Dotfiles.InstallCommand,
-			command,
-		)
-		runlog.Info("session will bootstrap dotfiles then exec zsh -l")
-	} else {
-		runlog.Info("session command: zsh -l (dotfiles disabled)")
-	}
+	runlog.Info("session command: zsh -l")
 
 	secretEnv := envsecret.ExecEnv(secrets)
 

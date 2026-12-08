@@ -83,7 +83,7 @@ OAuth トークンの `claudeAiOauth.expiresAt` がホスト側より新しい�
 | `agentsb stop [name...]` | 状態を保持して停止。`-a` / `--all` で全サンドボックスが対象 |
 | `agentsb rm [name...]` | サンドボックスを削除。ホストに保存した認証情報は保持。`-a` / `--all` で全サンドボックスが対象 |
 | `agentsb open [port]` | ポートを公開し、ブラウザで `http://localhost:<port>/` を開く。既定は 8000 |
-| `agentsb build` | テンプレートを強制リビルドしてロード。古いテンプレートは削除 |
+| `agentsb build` | dotfiles とベースイメージの更新を確認してビルド・ロード。古いテンプレートは削除 |
 | `agentsb secret clear` | sbx の登録済みシークレットと同期ハッシュを削除。次回 `run` で再登録 |
 | `agentsb prune` | 管理下の全サンドボックス・テンプレート・認証情報・sbx secrets を全消去 |
 
@@ -142,13 +142,29 @@ share_config   = true
 
 ### dotfiles
 
-`[dotfiles]` を設定すると、シェル起動前にリポジトリを clone し、`target_path` 内で `bash <install_command>` を実行します。
+`[dotfiles]` を設定すると、テンプレートのビルド時に dotfiles を配置し、`target_path` 内で `bash <install_command>` を実行します。配置とインストールは `Containerfile` に定義し、設定値を `--build-arg` で渡します。実行ユーザーはサンドボックスの `agent` です。`target_path` の既定値は `~/dotfiles`、`install_command` の既定値は `install.sh` です。
 
-| 状態 | 動作 |
+リポジトリは Containerfile の `ADD` でデフォルトブランチの最新コミットを取得します。ブランチが `main` なら、その最新内容が対象です。`.git` も保持します。更新確認とキャッシュ判定は BuildKit に任せ、コミットが変わった場合は `ADD` と後続のインストールをやり直します。変更のないレイヤーは再利用し、`--no-cache` は使いません。取得・インストールに失敗するとビルドは中止します。
+
+SSH URL（`git@...` / `ssh://...`）では `--ssh default` を渡すため、ホストの `SSH_AUTH_SOCK` を設定してください。HTTPS の非公開リポジトリは BuildKit 用の認証設定が別途必要です。ホストの Git credential helper や SSH config は自動共有しません。
+
+| 操作 | 動作 |
 |---|---|
-| `target_path` に dotfiles がない | clone とインストールを実行 |
-| dotfiles がある（再入室・停止からの復帰など） | 何もしない |
-| 更新を反映したい | サンドボックス内で手動 pull、または削除・再作成 |
+| 新しいサンドボックスで `agentsb run` | dotfiles 設定時は Docker で更新確認・ビルド。同じイメージならロード済みのテンプレートを再利用 |
+| 既存サンドボックスで `agentsb run` | 環境をそのまま再利用。dotfiles の取得・インストールは実行しない |
+| `agentsb build` | dotfiles とベースイメージの更新を確認してビルド・ロード（キャッシュ有効） |
+
+更新を反映する手順:
+
+```bash
+agentsb build
+agentsb rm
+agentsb run
+```
+
+`rm` はカレントディレクトリのサンドボックスを削除します。サンドボックス内で追加したツールや設定は消えますが、マウントした作業ディレクトリは残ります。設定を変更した場合や、この機能の導入前に作成した環境も、再作成が必要です。
+
+イメージには dotfiles とインストール結果が含まれます。認証情報をリポジトリやインストール処理で書き込まないでください。
 
 ### SSH agent 転送
 
@@ -224,7 +240,9 @@ sbx はサンドボックス作成時に global シークレットを取り込�
 2. `docker image save` — tar へ書き出し
 3. `sbx template load` — サンドボックスランタイムへロード
 
-テンプレートタグには Containerfile のハッシュを含め、自動リビルドの判定に使います。
+dotfiles 設定時は、ビルド結果のレイヤーと実行設定のハッシュをテンプレートタグに使います。内容が変わると別タグになり、同じ結果なら既存テンプレートを再利用します。dotfiles 未設定時は Containerfile のハッシュを使い、ロード済みなら通常の `run` ではビルドを省略します。
+
+`agentsb build` は `--pull` でベースイメージの更新も確認します。ベースや命令に変更がなければツールのインストール処理もキャッシュされるため、ツール更新はサンドボックス内で更新コマンドを実行するか、Containerfile の変更で反映してください。
 
 ### 保存先とログ
 
@@ -232,14 +250,14 @@ sbx はサンドボックス作成時に global シークレットを取り込�
 
 | パス | 内容 |
 |---|---|
-| `~/.agentsb/build/` | ビルド用の Containerfile と tar |
+| `~/.agentsb/build/` | ビルド中の一時コンテキスト（Containerfile・イメージ ID・tar）。処理後に削除 |
 | `~/.agentsb/home/` | Claude の認証情報 |
 | `~/.agentsb/logs/agentsb.log` | 設定や sbx 呼び出しなどの動作ログ |
 | `~/.agentsb/secrets.toml.sha256` | シークレットの変更検出用ハッシュ |
 
 - ログは追記式で、2 MiB を超えると `agentsb.log.1` へローテートします。
 - `-v` / `--verbose` を付けると、同じログをターミナルにも表示します。
-- dotfiles の導入経過はセッション画面の stderr にも表示します。
+- dotfiles の取得・インストール経過はビルド時の stderr に表示します。
 
 ### herdr 連携
 

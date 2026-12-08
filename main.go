@@ -72,12 +72,12 @@ var runCmd = &cobra.Command{
 	RunE:              runRun,
 }
 
-// buildCmd は agentsb build コマンド。テンプレートを強制リビルドして sbx へ
+// buildCmd は agentsb build コマンド。テンプレートを更新して sbx へ
 // ロードし直し、古いテンプレートを prune する。
 var buildCmd = &cobra.Command{
 	Use:               "build",
 	ValidArgsFunction: cobra.NoFileCompletions,
-	Short:             "Force rebuild the sandbox template (picks up base image or tool updates)",
+	Short:             "Build the sandbox template with the latest dotfiles and base image",
 	Args:              cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := sandbox.CheckCLI(); err != nil {
