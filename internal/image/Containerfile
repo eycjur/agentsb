@@ -1,3 +1,4 @@
+# check=skip=SecretsUsedInArgOrEnv
 # Ref: https://hub.docker.com/layers/docker/sandbox-templates/shell-docker/images/sha256-88e4148d65a987a173556f52b3dea0c492f037b572a42f69270a634d8c86f378
 ARG DOTFILES_STAGE=base
 FROM docker/sandbox-templates:shell-docker AS base
@@ -46,10 +47,24 @@ ARG DOTFILES_REPOSITORY
 ARG DOTFILES_TARGET_PATH=/home/agent/dotfiles
 ARG DOTFILES_INSTALL_COMMAND=install.sh
 ADD --chown=agent:agent --keep-git-dir=true ["${DOTFILES_REPOSITORY}", "${DOTFILES_TARGET_PATH}/"]
+# デフォルトブランチへ切り替えて origin/<branch> を追跡
+# sbx の ~/.gitconfig 書き換えから dotfiles を守るため、symlink は include 実ファイルへ置換
 RUN set -eu; \
     cd -- "$DOTFILES_TARGET_PATH"; \
+    branch="$(git for-each-ref --count=1 --format='%(refname:lstrip=2)' refs/heads 2>/dev/null || true)"; \
+    if [ -n "$branch" ]; then \
+      git update-ref -d "refs/tags/$branch"; \
+      git update-ref "refs/remotes/origin/$branch" HEAD; \
+      git switch -q -C "$branch" -t "origin/$branch"; \
+    fi; \
     if [ -n "$DOTFILES_INSTALL_COMMAND" ]; then \
       bash -- "$DOTFILES_INSTALL_COMMAND"; \
+    fi; \
+    if [ -L "$HOME/.gitconfig" ] && [ -f "$HOME/.gitconfig" ]; then \
+      target="$(readlink -f -- "$HOME/.gitconfig")"; \
+      rm -- "$HOME/.gitconfig"; \
+      printf '[core]\n' > "$HOME/.gitconfig"; \
+      git config --file "$HOME/.gitconfig" include.path "$target"; \
     fi
 
 # 未設定時は base、設定時は with-dotfiles を最終イメージにする。

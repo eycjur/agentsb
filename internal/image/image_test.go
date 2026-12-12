@@ -163,6 +163,137 @@ func dotfilesCommand(target, install string) *exec.Cmd {
 	return cmd
 }
 
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_AUTHOR_NAME=test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// BuildKit の ADD --keep-git-dir=true が作る detached HEAD（および偽の同名タグ）状態から、
+// デフォルトブランチのチェックアウトと upstream 設定を補い、引数なし git pull が動くことを確認する。
+func TestInstallDotfilesAttachesBranchAndUpstream(t *testing.T) {
+	for _, withTag := range []bool{false, true} {
+		t.Run(fmt.Sprintf("withTag=%v", withTag), func(t *testing.T) {
+			base := t.TempDir()
+			origin := filepath.Join(base, "origin")
+			if err := os.Mkdir(origin, 0755); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, origin, "init", "-b", "main")
+			writeFile(t, filepath.Join(origin, "install.sh"), "printf ok > marker\n")
+			runGit(t, origin, "add", "install.sh")
+			runGit(t, origin, "commit", "-m", "initial")
+
+			target := filepath.Join(base, "dotfiles")
+			if err := os.Mkdir(target, 0755); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, target, "-c", "init.defaultBranch=master", "init")
+			runGit(t, target, "remote", "add", "origin", "file://"+origin)
+			runGit(t, target, "fetch", "-u", "--depth=1", "--", "origin", "refs/heads/main:refs/heads/main")
+			runGit(t, target, "checkout", "FETCH_HEAD")
+			if withTag {
+				// BuildKit は内部 bare キャッシュで refs/tags/<branch> を作り、
+				// fetch の自動タグ追従で refs/tags/main が混入する。
+				runGit(t, target, "update-ref", "refs/tags/main", "HEAD")
+			}
+			if err := os.Remove(filepath.Join(target, ".git", "FETCH_HEAD")); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := dotfilesCommand(target, "install.sh")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("dotfiles RUN failed: %v\n%s", err, out)
+			}
+
+			if got := runGit(t, target, "symbolic-ref", "--short", "HEAD"); got != "main" {
+				t.Fatalf("HEAD branch = %q, want %q", got, "main")
+			}
+			if got := runGit(t, target, "for-each-ref", "--format=%(refname)", "refs/heads"); got != "refs/heads/main" {
+				t.Fatalf("local branches = %q, want %q", got, "refs/heads/main")
+			}
+			if got := runGit(t, target, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"); got != "origin/main" {
+				t.Fatalf("upstream = %q, want %q", got, "origin/main")
+			}
+
+			writeFile(t, filepath.Join(origin, "next.txt"), "pulled")
+			runGit(t, origin, "add", "next.txt")
+			runGit(t, origin, "commit", "-m", "second")
+
+			runGit(t, target, "pull")
+			data, err := os.ReadFile(filepath.Join(target, "next.txt"))
+			if err != nil || string(data) != "pulled" {
+				t.Fatalf("git pull did not fetch new commit: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+// install.sh が ~/.gitconfig を symlink にした場合、実ファイルの [include] へ置き換えることで
+// sbx の `git config --file ~/.gitconfig core.excludesFile ...` が dotfiles 側を汚さず、
+// dotfiles 側の excludesfile も優先されることを確認する。
+func TestInstallDotfilesWrapsGitconfigSymlink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dotfiles := filepath.Join(home, "dotfiles")
+	if err := os.Mkdir(dotfiles, 0755); err != nil {
+		t.Fatal(err)
+	}
+	origGitconfig := "[user]\n    name = eycjur\n[core]\n    excludesfile = ~/.config/git/ignore\n"
+	dotfilesGitconfig := filepath.Join(dotfiles, ".gitconfig")
+	writeFile(t, dotfilesGitconfig, origGitconfig)
+	writeFile(t, filepath.Join(dotfiles, "install.sh"), "ln -s dotfiles/.gitconfig \"$HOME/.gitconfig\"\n")
+
+	cmd := dotfilesCommand(dotfiles, "install.sh")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("dotfiles RUN failed: %v\n%s", err, out)
+	}
+
+	homeGitconfig := filepath.Join(home, ".gitconfig")
+	fi, err := os.Lstat(homeGitconfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("~/.gitconfig is still a symlink")
+	}
+
+	// sbx 起動時と同じ書き換えを再現する。
+	runGit(t, home, "config", "--file", homeGitconfig, "core.excludesFile", "/home/agent/.gitignore_template")
+
+	// dotfiles 側の .gitconfig は書き換わっていないこと。
+	gotDotfiles, err := os.ReadFile(dotfilesGitconfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotDotfiles) != origGitconfig {
+		t.Fatalf("dotfiles/.gitconfig was modified:\n%s", gotDotfiles)
+	}
+
+	// [include] の後勝ちで dotfiles 側の設定がそのまま有効なこと。
+	gotExcludes := runGit(t, home, "config", "--file", homeGitconfig, "--includes", "--get", "core.excludesfile")
+	if gotExcludes != "~/.config/git/ignore" {
+		t.Fatalf("core.excludesfile = %q, want %q", gotExcludes, "~/.config/git/ignore")
+	}
+	gotUser := runGit(t, home, "config", "--file", homeGitconfig, "--includes", "--get", "user.name")
+	if gotUser != "eycjur" {
+		t.Fatalf("user.name = %q, want %q", gotUser, "eycjur")
+	}
+}
+
 func TestBuildImagePassesConfigAsArgs(t *testing.T) {
 	dir := t.TempDir()
 	recorded := filepath.Join(dir, "args")
