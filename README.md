@@ -1,6 +1,6 @@
 # agentsb
 
-Claude Code、Codex、Cursor Agent、Gemini CLI を、ディレクトリ単位の microVM サンドボックスで動かす CLI です。
+Claude Code、Codex、Grok Build、Antigravity CLI を、ディレクトリ単位の microVM サンドボックスで動かす CLI です。
 実行環境には [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/)（`sbx`）を使います。
 
 - 作業ディレクトリをサンドボックス内の同じパスにマウント
@@ -54,8 +54,8 @@ agentsb run   # サンドボックスの zsh（ログインシェル）に入る
 ```bash
 claude --dangerously-skip-permissions
 codex --dangerously-bypass-approvals-and-sandbox
-agent --yolo   # または cursor-agent --yolo
-gemini --yolo
+agent --always-approve   # Grok Build。grok / cursor-agent でも起動
+agy --dangerously-skip-permissions
 ```
 
 ### 認証
@@ -64,11 +64,11 @@ gemini --yolo
 |---|---|---|
 | Claude Code | 初回はサンドボックス内でログイン | 作成時にコピーし、終了時に新しい認証情報を書き戻す |
 | Codex | ホストでログイン | `~/.codex/auth.json` を毎回コピー。書き戻しなし |
-| Cursor Agent | サンドボックス内でログイン、または `CURSOR_API_KEY` をプロキシ注入 | コピー・書き戻しなし |
-| Gemini CLI | サンドボックス内で認証 | コピー・書き戻しなし |
+| Grok Build | サンドボックス内で `grok login`、または `XAI_API_KEY` をプロキシ注入 | コピー・書き戻しなし |
+| Antigravity CLI | サンドボックス内で `agy login` | コピー・書き戻しなし |
 
-Cursor Agent はサンドボックス内でファイルストア（`AGENT_CLI_CREDENTIAL_STORE=file`）を使います。
-Cursor／Gemini の認証情報はサンドボックス内に残りますが、削除・再作成すると再認証が必要です。
+Grok Build はサンドボックス内でファイルストア（`AGENT_CLI_CREDENTIAL_STORE=file`）を使います。
+Grok／Antigravity の認証情報はサンドボックス内に残りますが、削除・再作成すると再認証が必要です。
 API キーの注入方法は [シークレット](#シークレットプロキシ注入) を参照してください。
 
 Claude の同期対象は `~/.agentsb/home` 配下の `.claude/.credentials.json` と `.claude.json` です。
@@ -97,10 +97,11 @@ OAuth トークンの `claudeAiOauth.expiresAt` がホスト側より新しい�
 | ツール | インストール先 | 更新・再インストール |
 |---|---|---|
 | Claude Code | `~/.local` 配下 | `curl -fsSL https://claude.ai/install.sh \| bash` |
-| Cursor Agent | `~/.local` 配下 | `curl -fsSL https://cursor.com/install \| bash` |
-| Codex / Gemini CLI / hunkdiff | `/usr/local/share/npm-global` | `npm install -g <パッケージ名>` |
+| Grok Build | `~/.grok` 配下（`~/.local/bin` にリンク） | `grok update` |
+| Antigravity CLI | `~/.local/bin/agy` | `agy update` |
+| Codex / hunkdiff | `/usr/local/share/npm-global` | `npm install -g <パッケージ名>` |
 
-npm のパッケージ名は `@openai/codex`、`@google/gemini-cli`、`hunkdiff` です。
+npm のパッケージ名は `@openai/codex`、`hunkdiff` です。
 **npm の更新に sudo は不要です。** `sudo npm` は別のインストール先を使います。
 
 テンプレートへ恒久反映する場合:
@@ -213,9 +214,9 @@ value = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx"
 domains = ["api.deepl.com", "api-free.deepl.com"]
 
 [[secret]]
-name = "CURSOR_API_KEY"
-value = "cursor_..."
-domains = ["api2.cursor.sh"]
+name = "XAI_API_KEY"
+value = "xai-..."
+domains = ["api.x.ai"]
 ```
 
 | 項目 | 動作 |
@@ -264,7 +265,7 @@ dotfiles 設定時は、ビルド結果のレイヤーと実行設定のハッ�
 [herdr](https://herdr.dev/) の pane 内では、表示名（例: `claude (agentsb)`）を自動で通知します。状態や完了の検出は herdr が行います。
 
 agentsb は `sbx exec` プロセスの `argv[0]` を `claude` に設定し、ホスト側での識別を助けます。
-この名前は固定のため、Codex／Cursor Agent／Gemini CLI 使用時の状態表示は不正確になります。herdr 外での実行には影響しません。
+この名前は固定のため、Codex／Grok Build／Antigravity CLI 使用時の状態表示は不正確になります。herdr 外での実行には影響しません。
 
 ## Acknowledgements
 
